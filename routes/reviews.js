@@ -18,9 +18,11 @@ router.get('/', async (req, res) => {
 
 // POST: Crear una nueva reseña
 router.post('/', async (req, res) => {
-    const { nombre, texto, calificacion } = req.body;
+    const nombre = String(req.body.nombre || '').trim().slice(0, 60);
+    const texto = String(req.body.texto || '').trim().slice(0, 500);
+    const calificacion = Number(req.body.calificacion);
 
-    if (!nombre || !texto || !calificacion) {
+    if (!nombre || !texto || !Number.isInteger(calificacion) || calificacion < 1 || calificacion > 5) {
         return res.status(400).json({ error: 'Faltan campos obligatorios: nombre, texto o calificacion.' });
     }
 

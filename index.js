@@ -8,6 +8,7 @@ const orderRoutes = require('./routes/orders');
 const adminRoutes = require('./routes/admin');
 const reviewRoutes = require('./routes/reviews');
 const contactRoutes = require('./routes/contact'); 
+const rateLimit = require('./middleware/rateLimit');
 
 dotenv.config();
 
@@ -22,9 +23,17 @@ const allowedOrigins = [
   'http://localhost:3000',
   'http://localhost:5174',
   'http://localhost:4000',
+  'http://localhost:4001',
   'https://tienda-rompopes-production.up.railway.app',
   'https://tienda-rompopes-admin-production.up.railway.app'
 ];
+
+// Origenes extra (ej. los subdominios de MARK-1) desde la variable ALLOWED_ORIGINS del .env, separados por coma
+(process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map(o => o.trim())
+  .filter(Boolean)
+  .forEach(o => allowedOrigins.push(o));
 
 const corsOptions = {
   
@@ -44,7 +53,14 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 
-app.use(express.json());
+app.set('trust proxy', 1); // detrás de Caddy/Cloudflare
+app.use(express.json({ limit: '100kb' }));
+
+// Límites de intentos
+app.use('/api/admin/login', rateLimit({ max: 8, windowMs: 15 * 60 * 1000 }));
+app.use('/api/orders/track', rateLimit({ max: 20, windowMs: 10 * 60 * 1000 }));
+app.use('/api/reviews', rateLimit({ max: 15, windowMs: 10 * 60 * 1000 }));
+app.use('/api/contact', rateLimit({ max: 10, windowMs: 10 * 60 * 1000 }));
 
 // Middleware de logging
 app.use((req, res, next) => {

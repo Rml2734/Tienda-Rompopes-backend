@@ -40,19 +40,20 @@ module.exports = {
 const { Pool } = require('pg');
 require('dotenv').config();
 
-// 1. Priorizar DATABASE_URL (La forma más segura y recomendada por Railway)
-const connectionString = process.env.DATABASE_URL;
+// 1. Priorizar la variable de Railway. Si existe (en producción), se usa.
+// Si no existe (en desarrollo local), es 'undefined' y el código pasará al bloque else.
+const connectionString = process.env.RAILWAY_DATABASE_URL;
 
 const poolConfig = connectionString 
   ? { 
       connectionString,
       // Opcional: Para entornos de producción con SSL, aunque Railway lo maneja
       // ssl: {
-      //   rejectUnauthorized: false
+      //   rejectUnauthorized: false
       // }
     } 
   : { 
-      // 2. Usar variables individuales (para desarrollo local)
+      // 2. Usar variables individuales (se ejecuta SÓLO en desarrollo local)
       host: process.env.DB_HOST,
       port: process.env.DB_PORT,
       database: process.env.DB_NAME,
@@ -68,8 +69,6 @@ const pool = new Pool(poolConfig);
 // Agrega este manejador de errores para detectar problemas de conexión
 pool.on('error', (err) => {
   console.error('Error inesperado en el pool de conexiones', err);
-  // Es crucial no salir en un error de pool, solo en errores críticos
-  // process.exit(-1); // Comentado: es mejor dejar que la app intente recuperarse
 });
 
 module.exports = {
