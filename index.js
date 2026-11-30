@@ -8,6 +8,7 @@ const orderRoutes = require('./routes/orders');
 const adminRoutes = require('./routes/admin');
 const reviewRoutes = require('./routes/reviews');
 const contactRoutes = require('./routes/contact'); 
+const settingsRoutes = require('./routes/settings');
 const rateLimit = require('./middleware/rateLimit');
 
 dotenv.config();
@@ -58,6 +59,7 @@ app.use(express.json({ limit: '100kb' }));
 
 // Límites de intentos
 app.use('/api/admin/login', rateLimit({ max: 8, windowMs: 15 * 60 * 1000 }));
+app.use('/api/admin/change-password', rateLimit({ max: 6, windowMs: 15 * 60 * 1000 }));
 app.use('/api/orders/track', rateLimit({ max: 20, windowMs: 10 * 60 * 1000 }));
 app.use('/api/reviews', rateLimit({ max: 15, windowMs: 10 * 60 * 1000 }));
 app.use('/api/contact', rateLimit({ max: 10, windowMs: 10 * 60 * 1000 }));
@@ -71,6 +73,7 @@ app.use((req, res, next) => {
 // Rutas
 app.use('/api/orders', orderRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/settings', settingsRoutes);
 app.use('/api/reviews', reviewRoutes); 
 app.use('/api/contact', contactRoutes);
 

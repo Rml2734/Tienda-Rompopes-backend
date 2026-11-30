@@ -16,7 +16,7 @@ Node.js 20 · Express 5 · PostgreSQL (`pg`) · JWT + bcrypt · Stripe · Nodema
 ```bash
 npm install
 cp .env.example .env     # completa los valores
-npm run migrate          # crea las tablas
+npm run migrate          # crea las tablas y agrega las columnas nuevas (se puede repetir)
 npm run dev              # desarrollo (puerto 3001)
 npm start                # producción
 ```
@@ -34,6 +34,7 @@ node hash.js   # escribe tu contraseña dentro del archivo, copia el hash a ADMI
 - `POST /api/orders` crear pedido (el servidor calcula los precios)
 - `POST /api/orders/create-payment-intent` iniciar pago con Stripe
 - `POST /api/orders/track` seguimiento (número de pedido + correo)
+- `GET /api/settings/public` métodos de pago disponibles y datos de SINPE/WhatsApp para la tienda
 - `GET/POST /api/reviews`, `POST /api/contact`, `POST /api/contact/newsletter`
 - `GET /api/health`
 
@@ -41,7 +42,13 @@ node hash.js   # escribe tu contraseña dentro del archivo, copia el hash a ADMI
 - `POST /api/admin/login` (público, devuelve el token)
 - `GET /api/orders`, `/api/orders/:id`, `/stats`, `/top-products`, `/weekly-sales`, `/yearly-sales`
 - `PUT /api/orders/:id/status` (envía correo al cliente)
+- `PUT /api/orders/:id/payment-status` confirmar el pago de un pedido (SINPE / contra entrega)
+- `GET/PUT /api/admin/settings` correo de pedidos, SINPE, WhatsApp, tipo de cambio
+- `POST /api/admin/change-password` cambiar la contraseña (cierra las demás sesiones)
 - `GET /api/admin/products`, `/api/admin/customers`
+
+## Pagos
+La tienda ofrece los métodos de la variable `PAYMENT_METHODS` (`sinpe`, `cash`, `credit-card`). SINPE solo aparece si hay un número configurado en el panel. La tarjeta (Stripe) solo aparece si está en `PAYMENT_METHODS` y hay `STRIPE_SECRET_KEY`: se usa en la versión de demostración con claves de prueba.
 
 ## Seguridad
 - Precios y totales calculados en el servidor (`config/catalog.js`); el navegador no decide cuánto se cobra.

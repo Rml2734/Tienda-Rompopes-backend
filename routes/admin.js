@@ -4,10 +4,10 @@ const db = require('../config/database');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken'); 
 const path = require('path');
+const { getSettings, saveSettings, getAdminHash, setAdminHash, isTokenRevoked } = require('../services/settings');
 
 // Cargar variables de entorno para usar la contraseña segura
 //require('dotenv').config({ path: path.join(__dirname, '../../.env') });  //descomentar para uso local
-const adminPassword = process.env.ADMIN_PASSWORD;
 const jwtSecret = process.env.JWT_SECRET; // <-- NUEVO: Obtenemos la clave secreta
 
 // Middleware para verificar autenticación con JWT
@@ -27,9 +27,12 @@ const authenticateAdmin = (req, res, next) => {
     }
 
     // Verificamos el token
-    jwt.verify(token, jwtSecret, (err, user) => {
+    jwt.verify(token, jwtSecret, async (err, user) => {
         if (err) {
             return res.status(403).json({ error: 'No autorizado: Token inválido' });
+        }
+        if (await isTokenRevoked(user)) {
+            return res.status(403).json({ error: 'Sesión cerrada, inicia sesión de nuevo' });
         }
         req.user = user;
         next();
@@ -39,32 +42,78 @@ const authenticateAdmin = (req, res, next) => {
 // NUEVO ENDPOINT PARA EL LOGIN DE ADMINISTRADOR
 router.post('/login', async (req, res) => {
     try {
-        const { password } = req.body;
-        // --- LÍNEA DE DEBUGGING CRÍTICA ---
-        // Esto confirmará que el servidor conoce el hash (se verá en los logs de Railway)
-        console.log('Hash ADMIN_PASSWORD cargado:', adminPassword ? 'Sí' : 'No'); 
-        console.log('Iniciando comparación de contraseña...');
-        // --- FIN LÍNEA DE DEBUGGING ---
+        const { password } = req.body || {};
+        if (typeof password !== 'string' || password.length === 0 || password.length > 200) {
+            return res.status(401).json({ success: false, message: 'Contraseña incorrecta' });
+        }
 
-        // Comparamos la contraseña enviada con la contraseña segura del .env
-        const match = await bcrypt.compare(password, adminPassword);
-        // AGREGAR ESTE CONSOLE.LOG PARA CONFIRMAR QUE EL CÓDIGO YA NO SE BLOQUEA
-        console.log('Resultado de la comparación (Match):', match);
+        // La contraseña vigente es la guardada en la base de datos (si ya la cambió) o la del .env
+        const hash = await getAdminHash();
+        const match = hash ? await bcrypt.compare(password, hash) : false;
 
         if (match) {
-            // Si la contraseña es correcta, generamos el token JWT
-            const user = { id: 1, role: 'admin' }; // Payload del token (puedes personalizarlo)
+            const user = { id: 1, role: 'admin' };
             const accessToken = jwt.sign(user, jwtSecret, { expiresIn: '1h' });
-            
-            // Enviamos el token en la respuesta
             res.status(200).json({ success: true, message: 'Login exitoso', token: accessToken });
         } else {
-            // Si no, envía una respuesta de error
             res.status(401).json({ success: false, message: 'Contraseña incorrecta' });
         }
     } catch (error) {
-        console.error('Error en el login del administrador:', error);
+        console.error('Error en el login del administrador:', error.message);
         res.status(500).json({ error: 'Error del servidor' });
+    }
+});
+
+// Configuración del negocio (correo de pedidos, SINPE, WhatsApp...)
+router.get('/settings', authenticateAdmin, async (req, res) => {
+    try {
+        res.json(await getSettings());
+    } catch (error) {
+        console.error('Error leyendo configuración:', error.message);
+        res.status(500).json({ error: 'Error interno del servidor' });
+    }
+});
+
+router.put('/settings', authenticateAdmin, async (req, res) => {
+    try {
+        const saved = await saveSettings(req.body || {});
+        res.json({ message: 'Configuración guardada', settings: saved });
+    } catch (error) {
+        // Los mensajes de validación son para mostrar; 400 (no 401/403) para no cerrar la sesión
+        console.error('Configuración rechazada:', error.message);
+        res.status(400).json({ error: error.message || 'No se pudo guardar la configuración.' });
+    }
+});
+
+// Cambiar la contraseña del administrador
+router.post('/change-password', authenticateAdmin, async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body || {};
+        if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+            return res.status(400).json({ error: 'Faltan datos.' });
+        }
+        if (newPassword.length < 10 || newPassword.length > 72) {
+            return res.status(400).json({ error: 'La contraseña nueva debe tener entre 10 y 72 caracteres.' });
+        }
+        if (!/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+            return res.status(400).json({ error: 'La contraseña nueva debe tener letras y números.' });
+        }
+        if (newPassword === currentPassword) {
+            return res.status(400).json({ error: 'La contraseña nueva debe ser diferente de la actual.' });
+        }
+
+        const hash = await getAdminHash();
+        const ok = hash ? await bcrypt.compare(currentPassword, hash) : false;
+        if (!ok) {
+            // 400 y no 401: el panel interpretaría un 401 como sesión vencida
+            return res.status(400).json({ error: 'La contraseña actual no es correcta.' });
+        }
+
+        await setAdminHash(await bcrypt.hash(newPassword, 10));
+        res.json({ message: 'Contraseña cambiada. Inicia sesión de nuevo.' });
+    } catch (error) {
+        console.error('Error cambiando contraseña:', error.message);
+        res.status(500).json({ error: 'Error interno del servidor' });
     }
 });
 

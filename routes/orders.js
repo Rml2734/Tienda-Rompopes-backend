@@ -5,21 +5,30 @@ const router = express.Router();
 const db = require('../config/database');
 
 // Importar el servicio de email
-const { sendOrderConfirmation, sendStatusUpdate } = require('../services/emailService');
+const { sendOrderConfirmation, sendStatusUpdate, sendPaymentConfirmed } = require('../services/emailService');
+const { getSettings, enabledMethods } = require('../services/settings');
 
 // =========================================================================
 // AGREGAR ESTO para la integración con Stripe
 // Importa la librería de Stripe y usa tu clave secreta
 // REEMPLAZA 'TU_CLAVE_SECRETA_DE_STRIPE' con la clave secreta que obtuviste de Stripe (sk_test_...)
- const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
+ // Stripe solo se inicializa si se usa (en producción de la tienda real no hay tarjetas)
+let stripeClient = null;
+const getStripe = () => {
+    if (!stripeClient) stripeClient = require('stripe')(process.env.STRIPE_SECRET_KEY);
+    return stripeClient;
+};
  
 // Nueva ruta para crear la intención de pago
 router.post('/create-payment-intent', async (req, res) => {
     try {
+        if (!enabledMethods(await getSettings()).includes('credit-card')) {
+            return res.status(400).json({ error: 'El pago con tarjeta no está disponible.' });
+        }
         // El monto lo calcula el servidor con los precios oficiales; se ignora cualquier monto del navegador
         const priced = priceOrder(req.body.items);
 
-        const paymentIntent = await stripe.paymentIntents.create({
+        const paymentIntent = await getStripe().paymentIntents.create({
             amount: priced.totalCents,
             currency: 'usd',
             automatic_payment_methods: { enabled: true },
@@ -50,8 +59,9 @@ router.post('/', async (req, res) => {
         if (!customer_name || !customer_address || !/^\S+@\S+\.\S+$/.test(customer_email)) {
             return res.status(400).json({ error: 'Faltan campos obligatorios o el correo no es válido' });
         }
-        if (!['credit-card', 'cash'].includes(payment_method)) {
-            return res.status(400).json({ error: 'Método de pago no válido' });
+        const enabled = enabledMethods(await getSettings());
+        if (!enabled.includes(payment_method)) {
+            return res.status(400).json({ error: 'Ese método de pago no está disponible.' });
         }
 
         // Totales calculados por el servidor (se ignoran subtotal/total/precios del navegador)
@@ -61,7 +71,7 @@ router.post('/', async (req, res) => {
             if (!payment_intent_id) {
                 return res.status(400).json({ error: 'Falta el ID de la intención de pago.' });
             }
-            const paymentIntent = await stripe.paymentIntents.retrieve(payment_intent_id);
+            const paymentIntent = await getStripe().paymentIntents.retrieve(payment_intent_id);
             if (paymentIntent.status !== 'succeeded') {
                 return res.status(400).json({ error: 'El pago no fue exitoso.' });
             }
@@ -78,12 +88,13 @@ router.post('/', async (req, res) => {
         const result = await db.query(
             `INSERT INTO orders (
                 customer_name, customer_email, customer_phone, customer_address,
-                customer_city, customer_postal_code, items, subtotal, shipping, total, payment_method, payment_intent_id
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                customer_city, customer_postal_code, items, subtotal, shipping, total, payment_method, payment_intent_id, payment_status
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             RETURNING *`,
             [customer_name, customer_email, customer_phone, customer_address, customer_city,
              customer_postal_code, JSON.stringify(priced.items), priced.subtotal, priced.shipping,
-             priced.total, payment_method, payment_intent_id]
+             priced.total, payment_method, payment_intent_id,
+             payment_method === 'credit-card' ? 'paid' : 'pending']
         );
         const newOrder = result.rows[0];
 
@@ -94,7 +105,10 @@ router.post('/', async (req, res) => {
         }
 
         // Solo se devuelve lo que la tienda necesita para mostrar la confirmación
-        res.status(201).json({ message: 'Pedido creado exitosamente', order: { id: newOrder.id } });
+        res.status(201).json({
+            message: 'Pedido creado exitosamente',
+            order: { id: newOrder.id, total: priced.total, payment_method, payment_status: newOrder.payment_status }
+        });
     } catch (error) {
         if (/carrito|Producto|Cantidad/.test(error.message)) {
             return res.status(400).json({ error: error.message });
@@ -113,7 +127,7 @@ router.post('/track', async (req, res) => {
             return res.status(400).json({ error: 'Escribe el número de pedido y el correo con el que compraste.' });
         }
         const result = await db.query(
-            `SELECT id, created_at, status, total, payment_method, customer_name,
+            `SELECT id, created_at, status, total, payment_method, payment_status, customer_name,
                     customer_address, customer_city, customer_phone, items
              FROM orders WHERE id = $1 AND lower(customer_email) = lower($2)`,
             [id, email]
@@ -378,6 +392,41 @@ router.put('/:id/status', authenticateToken, async (req, res) => {
         res.json(updatedOrder);
     } catch (error) {
         console.error('Error actualizando estado del pedido:', error);
+        res.status(500).json({ error: 'Error interno del servidor' });
+    }
+});
+
+// Confirmar (o desmarcar) el pago de un pedido: SINPE o contra entrega (solo administrador)
+router.put('/:id/payment-status', authenticateToken, async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        const { payment_status } = req.body || {};
+        if (!Number.isInteger(id) || !['pending', 'paid'].includes(payment_status)) {
+            return res.status(400).json({ error: 'Estado de pago no válido' });
+        }
+
+        const before = await db.query('SELECT payment_status FROM orders WHERE id = $1', [id]);
+        if (before.rows.length === 0) {
+            return res.status(404).json({ error: 'Pedido no encontrado' });
+        }
+
+        const result = await db.query(
+            'UPDATE orders SET payment_status = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+            [payment_status, id]
+        );
+        const updated = result.rows[0];
+
+        // Solo se avisa al cliente cuando el pago pasa de pendiente a confirmado
+        if (payment_status === 'paid' && before.rows[0].payment_status !== 'paid') {
+            try {
+                await sendPaymentConfirmed(updated);
+            } catch (emailError) {
+                console.error('Error enviando aviso de pago confirmado:', emailError.message);
+            }
+        }
+        res.json(updated);
+    } catch (error) {
+        console.error('Error actualizando pago:', error.message);
         res.status(500).json({ error: 'Error interno del servidor' });
     }
 });

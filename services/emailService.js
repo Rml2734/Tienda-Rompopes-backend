@@ -1,277 +1,253 @@
 const nodemailer = require('nodemailer');
+const { getSettings } = require('./settings');
 
-// Configurar el transporter para Gmail (usa la configuración que te funciona)
+// Transporte de Gmail (EMAIL_USER y EMAIL_PASS vienen del .env)
 const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
         user: process.env.EMAIL_USER,
         pass: process.env.EMAIL_PASS
-    },
-    tls: {
-        rejectUnauthorized: false
     }
 });
 
-// Función para enviar confirmación de pedido
-async function sendOrderConfirmation(order) {
-    try {
-        // Correo para el CLIENTE
-        const clientMailOptions = {
-            from: `"Rompopes Don Nino" <${process.env.EMAIL_USER}>`,
-            to: order.customer_email,
-            subject: 'Confirmación de Pedido - Rompopes Don Nino',
-            html: `
-                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-                    <h2 style="color: #ff9f0d;">¡Gracias por tu pedido!</h2>
-                    <p>Hola ${order.customer_name},</p>
-                    <p>Tu pedido ha sido recibido y está siendo procesado.</p>
-                    
-                    <h3>Resumen de tu pedido:</h3>
-                    <table style="width: 100%; border-collapse: collapse;">
-                        <tr style="background-color: #f8f9fa;">
-                            <th style="padding: 10px; text-align: left; border-bottom: 1px solid #ddd;">Producto</th>
-                            <th style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">Precio</th>
-                            <th style="padding: 10px; text-align: center; border-bottom: 1px solid #ddd;">Cantidad</th>
-                            <th style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">Total</th>
-                        </tr>
-                        ${order.items.map(item => `
-                            <tr>
-                                <td style="padding: 10px; border-bottom: 1px solid #ddd;">${item.name}</td>
-                                <td style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">$${item.price}</td>
-                                <td style="padding: 10px; text-align: center; border-bottom: 1px solid #ddd;">${item.quantity}</td>
-                                <td style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">$${(item.price * item.quantity).toFixed(2)}</td>
-                            </tr>
-                        `).join('')}
-                        <tr>
-                            <td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Subtotal:</td>
-                            <td style="padding: 10px; text-align: right;">$${order.subtotal}</td>
-                        </tr>
-                        <tr>
-                            <td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Envío:</td>
-                            <td style="padding: 10px; text-align: right;">$${order.shipping}</td>
-                        </tr>
-                        <tr>
-                            <td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Total:</td>
-                            <td style="padding: 10px; text-align: right; font-weight: bold;">$${order.total}</td>
-                        </tr>
-                    </table>
-                    
-                    <h3>Información de envío:</h3>
-                    <p>${order.customer_name}<br>
-                    ${order.customer_address}<br>
-                    ${order.customer_city}<br>
-                    ${order.customer_phone || 'Teléfono no proporcionado'}</p>
-                    
-                    <p>Método de pago: ${order.payment_method}</p>
-                    
-                    <p>Te contactaremos pronto para coordinar la entrega.</p>
-                    
-                    <p>Saludos,<br>El equipo de Rompopes Don Nino</p>
-                </div>
-            `
-        };
+// ---------- Utilidades ----------
 
-        // Correo para el DUEÑO (nuevo)
-        const ownerMailOptions = {
-            from: `"Sistema de Pedidos" <${process.env.EMAIL_USER}>`,
-            to: 'robml2734@gmail.com', // Tu correo como dueño
-            subject: `Nuevo Pedido #${order.id} - ${order.customer_name}`,
-            html: `
-                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-                    <h2 style="color: #ff9f0d;">¡Nuevo pedido recibido!</h2>
-                    <p>Se ha realizado un nuevo pedido en tu tienda de rompopes.</p>
-                    
-                    <h3>Información del cliente:</h3>
-                    <p><strong>Nombre:</strong> ${order.customer_name}</p>
-                    <p><strong>Email:</strong> ${order.customer_email}</p>
-                    <p><strong>Teléfono:</strong> ${order.customer_phone}</p>
-                    <p><strong>Dirección:</strong> ${order.customer_address}, ${order.customer_city}</p>
-                    <p><strong>Código postal:</strong> ${order.customer_postal_code}</p>
-                    
-                    <h3>Detalles del pedido:</h3>
-                    <table style="width: 100%; border-collapse: collapse;">
-                        <tr style="background-color: #f8f9fa;">
-                            <th style="padding: 10px; text-align: left; border-bottom: 1px solid #ddd;">Producto</th>
-                            <th style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">Precio</th>
-                            <th style="padding: 10px; text-align: center; border-bottom: 1px solid #ddd;">Cantidad</th>
-                            <th style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">Total</th>
-                        </tr>
-                        ${order.items.map(item => `
-                            <tr>
-                                <td style="padding: 10px; border-bottom: 1px solid #ddd;">${item.name}</td>
-                                <td style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">$${item.price}</td>
-                                <td style="padding: 10px; text-align: center; border-bottom: 1px solid #ddd;">${item.quantity}</td>
-                                <td style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">$${(item.price * item.quantity).toFixed(2)}</td>
-                            </tr>
-                        `).join('')}
-                        <tr>
-                            <td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Subtotal:</td>
-                            <td style="padding: 10px; text-align: right;">$${order.subtotal}</td>
-                        </tr>
-                        <tr>
-                            <td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Envío:</td>
-                            <td style="padding: 10px; text-align: right;">$${order.shipping}</td>
-                        </tr>
-                        <tr>
-                            <td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Total:</td>
-                            <td style="padding: 10px; text-align: right; font-weight: bold;">$${order.total}</td>
-                        </tr>
-                    </table>
-                    
-                    <p><strong>Método de pago:</strong> ${order.payment_method}</p>
-                    <p><strong>Fecha del pedido:</strong> ${new Date().toLocaleString('es-ES')}</p>
-                    
-                    <p>Revisa tu panel de administración para más detalles.</p>
-                    
-                    <p>Saludos,<br>Tu sistema de Rompopes Don Nino</p>
-                </div>
-            `
-        };
+// Escapa texto para que nada que escriba un cliente se interprete como HTML en el correo
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
 
-        // Enviar ambos correos
-        await transporter.sendMail(clientMailOptions);
-        console.log('Email de confirmación enviado al cliente:', order.customer_email);
+const money = (n) => `$${Number(n || 0).toFixed(2)}`;
 
-        await transporter.sendMail(ownerMailOptions);
-        console.log('Email de notificación enviado al dueño: robml2734@gmail.com');
-
-    } catch (error) {
-        console.error('Error enviando email:', error);
-    }
-}
-
-// Función para enviar actualización de estado
-async function sendStatusUpdate(order, oldStatus, newStatus) {
-    try {
-        const statusMessages = {
-            'processing': 'tu pedido está siendo procesado',
-            'shipped': 'tu pedido ha sido enviado',
-            'delivered': 'tu pedido ha sido entregado',
-            'cancelled': 'tu pedido ha sido cancelado'
-        };
-
-        if (!statusMessages[newStatus]) return;
-
-        const mailOptions = {
-            from: `"Rompopes Don Nino" <${process.env.EMAIL_USER}>`,
-            to: order.customer_email,
-            subject: 'Actualización de tu pedido - Rompopes Don Nino',
-            html: `
-                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-                    <h2 style="color: #ff9f0d;">Actualización de pedido</h2>
-                    <p>Hola ${order.customer_name},</p>
-                    <p>Queremos informarte que ${statusMessages[newStatus]}.</p>
-                    
-                    <p><strong>Estado anterior:</strong> ${oldStatus}</p>
-                    <p><strong>Nuevo estado:</strong> ${newStatus}</p>
-                    
-                    ${newStatus === 'shipped' ? `
-                        <p>Tu pedido está en camino. Por favor, asegúrate de que alguien esté disponible para recibirlo.</p>
-                    ` : ''}
-                    
-                    ${newStatus === 'delivered' ? `
-                        <p>¡Esperamos que disfrutes tus productos! Si tienes alguna pregunta, no dudes en contactarnos.</p>
-                    ` : ''}
-                    
-                    ${newStatus === 'cancelled' ? `
-                        <p>Lamentamos informarte que tu pedido ha sido cancelado. Si crees que esto es un error, por favor contactanos.</p>
-                    ` : ''}
-                    
-                    <p>Saludos,<br>El equipo de Rompopes Don Nino</p>
-                </div>
-            `
-        };
-
-        await transporter.sendMail(mailOptions);
-        console.log('Email de actualización enviado a:', order.customer_email);
-    } catch (error) {
-        console.error('Error enviando email de actualización:', error);
-    }
-}
-
-
-// Función para enviar una notificación de mensaje de contacto
-async function sendContactNotification(nombre, email, mensaje) {
-    try {
-        const mailOptions = {
-            from: `"Notificaciones Don Nino" <${process.env.EMAIL_USER}>`,
-            to: 'robml2734@gmail.com', // El correo del dueño de la página
-            subject: '¡Nuevo Mensaje de Contacto! De tienda Don Nino',
-            html: `
-                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #ddd; border-radius: 8px;">
-                    <h2 style="color: #ff9f0d;">Has recibido un nuevo mensaje de contacto</h2>
-                    <p>¡Alguien te ha escrito desde la página de Rompopes y Cremas Don Nino!</p>
-                    <table style="width: 100%; border-collapse: collapse; margin-top: 20px;">
-                        <tr>
-                            <td style="padding: 10px; border-bottom: 1px solid #eee; font-weight: bold; width: 30%;">Nombre:</td>
-                            <td style="padding: 10px; border-bottom: 1px solid #eee;">${nombre}</td>
-                        </tr>
-                        <tr>
-                            <td style="padding: 10px; border-bottom: 1px solid #eee; font-weight: bold;">Email:</td>
-                            <td style="padding: 10px; border-bottom: 1px solid #eee;">${email}</td>
-                        </tr>
-                        <tr>
-                            <td style="padding: 10px; font-weight: bold;">Mensaje:</td>
-                            <td style="padding: 10px;">${mensaje}</td>
-                        </tr>
-                    </table>
-                    <p style="margin-top: 20px; font-style: italic; color: #777;">Este es un mensaje automático. No es necesario responder a este correo.</p>
-                </div>
-            `,
-        };
-
-        await transporter.sendMail(mailOptions);
-        console.log('Correo de notificación de contacto enviado a robml2734@gmail.com');
-
-    } catch (error) {
-        console.error('Error enviando email de notificación de contacto:', error);
-    }
-}
-
-// Agregar esta función al final de tu emailService.js
-async function sendNewsletterNotification(email) {
-    try {
-        const mailOptions = {
-            from: `"Newsletter Don Nino" <${process.env.EMAIL_USER}>`,
-            to: 'robml2734@gmail.com', // Tu correo como dueño
-            subject: '¡Nuevo Suscriptor al Newsletter!',
-            html: `
-                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #ddd; border-radius: 8px;">
-                    <h2 style="color: #ff9f0d;">¡Nuevo suscriptor al newsletter!</h2>
-                    <p>Alguien se ha suscrito al newsletter de Rompopes y Cremas Don Nino.</p>
-                    
-                    <table style="width: 100%; border-collapse: collapse; margin-top: 20px;">
-                        <tr>
-                            <td style="padding: 10px; border-bottom: 1px solid #eee; font-weight: bold; width: 30%;">Email:</td>
-                            <td style="padding: 10px; border-bottom: 1px solid #eee;">${email}</td>
-                        </tr>
-                        <tr>
-                            <td style="padding: 10px; font-weight: bold;">Fecha:</td>
-                            <td style="padding: 10px;">${new Date().toLocaleString('es-ES')}</td>
-                        </tr>
-                    </table>
-                    
-                    <p style="margin-top: 20px; font-style: italic; color: #777;">
-                        Este suscriptor recibirá actualizaciones sobre nuevos productos y promociones.
-                    </p>
-                </div>
-            `
-        };
-
-        await transporter.sendMail(mailOptions);
-        console.log('Notificación de newsletter enviada a robml2734@gmail.com');
-
-    } catch (error) {
-        console.error('Error enviando email de newsletter:', error);
-    }
-}
-
-// NO OLVIDES AGREGARLA AL module.exports:
-module.exports = { 
-    sendOrderConfirmation, 
-    sendStatusUpdate, 
-    sendContactNotification,
-    sendNewsletterNotification  // ← Agregar esta línea
+const PAYMENT_LABELS = {
+    'sinpe': 'SINPE Móvil',
+    'cash': 'Pago contra entrega',
+    'credit-card': 'Tarjeta de crédito/débito'
 };
 
-//module.exports = { sendOrderConfirmation, sendStatusUpdate, sendContactNotification };
+const STATUS_LABELS = {
+    'pending': 'Pendiente',
+    'processing': 'Procesando',
+    'shipped': 'Enviado',
+    'delivered': 'Entregado',
+    'cancelled': 'Cancelado'
+};
+
+const COLOR = '#ff9f0d';
+
+const layout = (title, body, businessName) => `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 16px;">
+        <h2 style="color: ${COLOR};">${esc(title)}</h2>
+        ${body}
+        <p style="margin-top: 24px;">Saludos,<br>El equipo de ${esc(businessName)}</p>
+    </div>`;
+
+const itemsTable = (order) => `
+    <table style="width: 100%; border-collapse: collapse;">
+        <tr style="background-color: #f8f9fa;">
+            <th style="padding: 10px; text-align: left; border-bottom: 1px solid #ddd;">Producto</th>
+            <th style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">Precio</th>
+            <th style="padding: 10px; text-align: center; border-bottom: 1px solid #ddd;">Cantidad</th>
+            <th style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">Total</th>
+        </tr>
+        ${(order.items || []).map(item => `
+        <tr>
+            <td style="padding: 10px; border-bottom: 1px solid #ddd;">${esc(item.name)}</td>
+            <td style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">${money(item.price)}</td>
+            <td style="padding: 10px; text-align: center; border-bottom: 1px solid #ddd;">${esc(item.quantity)}</td>
+            <td style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">${money(item.price * item.quantity)}</td>
+        </tr>`).join('')}
+        <tr><td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Subtotal:</td><td style="padding: 10px; text-align: right;">${money(order.subtotal)}</td></tr>
+        <tr><td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Envío:</td><td style="padding: 10px; text-align: right;">${money(order.shipping)}</td></tr>
+        <tr><td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Total:</td><td style="padding: 10px; text-align: right; font-weight: bold;">${money(order.total)}</td></tr>
+    </table>`;
+
+// Monto en colones aproximado si la dueña configuró el tipo de cambio
+const crcText = (total, settings) => {
+    const rate = Number(settings.crc_rate);
+    if (!rate) return '';
+    return ` (aprox. ₡${Math.round(Number(total) * rate).toLocaleString('es-CR')})`;
+};
+
+const sinpeInstructions = (order, settings) => {
+    const wa = settings.whatsapp
+        ? `<p>Podés enviar el comprobante por WhatsApp: <a href="https://wa.me/${esc(settings.whatsapp)}">+${esc(settings.whatsapp)}</a></p>`
+        : '<p>Respondé a este correo con el comprobante.</p>';
+    return `
+        <div style="background: #fff8ec; border: 1px solid ${COLOR}; border-radius: 8px; padding: 14px; margin: 16px 0;">
+            <h3 style="margin-top: 0;">Cómo pagar por SINPE Móvil</h3>
+            <p>Enviá <strong>${money(order.total)}</strong>${crcText(order.total, settings)} al número
+               <strong>${esc(settings.sinpe_number)}</strong>${settings.sinpe_name ? ` a nombre de <strong>${esc(settings.sinpe_name)}</strong>` : ''}.</p>
+            <p>En el detalle del SINPE escribí: <strong>Pedido #${esc(order.id)}</strong>.</p>
+            ${wa}
+            <p>Preparamos tu pedido cuando confirmemos el pago.</p>
+        </div>`;
+};
+
+const paymentNote = (order, settings) => {
+    if (order.payment_method === 'sinpe') return sinpeInstructions(order, settings);
+    if (order.payment_method === 'cash') return '<p><strong>Pago contra entrega:</strong> pagás cuando recibís tu pedido.</p>';
+    return '<p><strong>Pago con tarjeta:</strong> recibido correctamente.</p>';
+};
+
+const send = async (options) => {
+    if (!options.to) return;
+    await transporter.sendMail(options);
+};
+
+// ---------- Correos ----------
+
+// Confirmación de pedido: cliente y dueña
+async function sendOrderConfirmation(order) {
+    try {
+        const settings = await getSettings();
+        const name = settings.business_name;
+        const payLabel = PAYMENT_LABELS[order.payment_method] || order.payment_method;
+
+        // Correo para el CLIENTE
+        await send({
+            from: `"${name}" <${process.env.EMAIL_USER}>`,
+            to: order.customer_email,
+            subject: `Confirmación de pedido #${order.id} - ${name}`,
+            html: layout('¡Gracias por tu pedido!', `
+                <p>Hola ${esc(order.customer_name)},</p>
+                <p>Recibimos tu pedido <strong>#${esc(order.id)}</strong>.</p>
+                <h3>Resumen de tu pedido:</h3>
+                ${itemsTable(order)}
+                <h3>Información de envío:</h3>
+                <p>${esc(order.customer_name)}<br>${esc(order.customer_address)}<br>${esc(order.customer_city)}<br>${esc(order.customer_phone || 'Teléfono no proporcionado')}</p>
+                <p><strong>Método de pago:</strong> ${esc(payLabel)}</p>
+                ${paymentNote(order, settings)}
+                <p>Podés seguir tu pedido con tu número de pedido y tu correo.</p>
+            `, name)
+        });
+        console.log('Email de confirmación enviado al cliente:', order.customer_email);
+
+        // Correo para la DUEÑA (correo configurado en el panel)
+        await send({
+            from: `"Sistema de Pedidos" <${process.env.EMAIL_USER}>`,
+            to: settings.notify_email,
+            subject: `Nuevo pedido #${order.id} - ${order.customer_name}`,
+            html: layout('¡Nuevo pedido recibido!', `
+                <h3>Cliente</h3>
+                <p><strong>Nombre:</strong> ${esc(order.customer_name)}<br>
+                <strong>Email:</strong> ${esc(order.customer_email)}<br>
+                <strong>Teléfono:</strong> ${esc(order.customer_phone)}<br>
+                <strong>Dirección:</strong> ${esc(order.customer_address)}, ${esc(order.customer_city)}<br>
+                <strong>Código postal:</strong> ${esc(order.customer_postal_code)}</p>
+                <h3>Detalle del pedido #${esc(order.id)}</h3>
+                ${itemsTable(order)}
+                <p><strong>Método de pago:</strong> ${esc(payLabel)}${order.payment_method === 'sinpe' ? ' — <strong>pendiente de confirmar el pago</strong> (confirmalo en el panel cuando llegue el SINPE)' : ''}</p>
+                <p><strong>Fecha:</strong> ${esc(new Date().toLocaleString('es-CR'))}</p>
+                <p>Revisá el panel de administración para más detalles.</p>
+            `, name)
+        });
+        console.log('Email de notificación de pedido enviado a la dueña');
+    } catch (error) {
+        console.error('Error enviando email de pedido:', error.message);
+    }
+}
+
+// Cambio de estado del pedido (en español)
+async function sendStatusUpdate(order, oldStatus, newStatus) {
+    try {
+        const messages = {
+            processing: 'estamos preparando tu pedido',
+            shipped: 'tu pedido va en camino',
+            delivered: 'tu pedido fue entregado',
+            cancelled: 'tu pedido fue cancelado'
+        };
+        if (!messages[newStatus]) return;
+
+        const settings = await getSettings();
+        const name = settings.business_name;
+
+        await send({
+            from: `"${name}" <${process.env.EMAIL_USER}>`,
+            to: order.customer_email,
+            subject: `Actualización de tu pedido #${order.id} - ${name}`,
+            html: layout('Actualización de pedido', `
+                <p>Hola ${esc(order.customer_name)},</p>
+                <p>Queremos contarte que ${messages[newStatus]}.</p>
+                <p><strong>Estado anterior:</strong> ${esc(STATUS_LABELS[oldStatus] || oldStatus)}<br>
+                <strong>Estado nuevo:</strong> ${esc(STATUS_LABELS[newStatus] || newStatus)}</p>
+                ${newStatus === 'shipped' ? '<p>Por favor asegurate de que alguien esté disponible para recibirlo.</p>' : ''}
+                ${newStatus === 'delivered' ? '<p>¡Esperamos que lo disfrutés! Si tenés alguna consulta, escribinos.</p>' : ''}
+                ${newStatus === 'cancelled' ? '<p>Si creés que es un error, por favor contactanos.</p>' : ''}
+            `, name)
+        });
+        console.log('Email de actualización enviado a:', order.customer_email);
+    } catch (error) {
+        console.error('Error enviando email de actualización:', error.message);
+    }
+}
+
+// Aviso al cliente cuando se confirma su pago (SINPE o contra entrega)
+async function sendPaymentConfirmed(order) {
+    try {
+        const settings = await getSettings();
+        const name = settings.business_name;
+        await send({
+            from: `"${name}" <${process.env.EMAIL_USER}>`,
+            to: order.customer_email,
+            subject: `Pago confirmado - pedido #${order.id} - ${name}`,
+            html: layout('¡Pago confirmado!', `
+                <p>Hola ${esc(order.customer_name)},</p>
+                <p>Confirmamos el pago de tu pedido <strong>#${esc(order.id)}</strong> por <strong>${money(order.total)}</strong>. ¡Gracias!</p>
+                <p>Ya estamos trabajando en tu pedido. Podés seguirlo con tu número de pedido y tu correo.</p>
+            `, name)
+        });
+        console.log('Email de pago confirmado enviado a:', order.customer_email);
+    } catch (error) {
+        console.error('Error enviando email de pago confirmado:', error.message);
+    }
+}
+
+// Mensaje de contacto de la tienda -> correo de la dueña
+async function sendContactNotification(nombre, email, mensaje) {
+    try {
+        const settings = await getSettings();
+        await send({
+            from: `"Notificaciones ${settings.business_name}" <${process.env.EMAIL_USER}>`,
+            to: settings.notify_email,
+            subject: `Nuevo mensaje de contacto - ${settings.business_name}`,
+            html: layout('Nuevo mensaje de contacto', `
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr><td style="padding: 10px; border-bottom: 1px solid #eee; font-weight: bold; width: 30%;">Nombre:</td><td style="padding: 10px; border-bottom: 1px solid #eee;">${esc(nombre)}</td></tr>
+                    <tr><td style="padding: 10px; border-bottom: 1px solid #eee; font-weight: bold;">Email:</td><td style="padding: 10px; border-bottom: 1px solid #eee;">${esc(email)}</td></tr>
+                    <tr><td style="padding: 10px; font-weight: bold;">Mensaje:</td><td style="padding: 10px;">${esc(mensaje)}</td></tr>
+                </table>
+            `, settings.business_name)
+        });
+        console.log('Correo de contacto enviado a la dueña');
+    } catch (error) {
+        console.error('Error enviando email de contacto:', error.message);
+    }
+}
+
+// Nuevo suscriptor del newsletter -> correo de la dueña
+async function sendNewsletterNotification(email) {
+    try {
+        const settings = await getSettings();
+        await send({
+            from: `"Newsletter ${settings.business_name}" <${process.env.EMAIL_USER}>`,
+            to: settings.notify_email,
+            subject: '¡Nuevo suscriptor al newsletter!',
+            html: layout('¡Nuevo suscriptor al newsletter!', `
+                <p><strong>Email:</strong> ${esc(email)}<br>
+                <strong>Fecha:</strong> ${esc(new Date().toLocaleString('es-CR'))}</p>
+            `, settings.business_name)
+        });
+        console.log('Notificación de newsletter enviada a la dueña');
+    } catch (error) {
+        console.error('Error enviando email de newsletter:', error.message);
+    }
+}
+
+module.exports = {
+    sendOrderConfirmation,
+    sendStatusUpdate,
+    sendPaymentConfirmed,
+    sendContactNotification,
+    sendNewsletterNotification
+};
