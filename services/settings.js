@@ -8,7 +8,11 @@ const defaults = () => ({
   sinpe_number: '',
   sinpe_name: '',
   whatsapp: '',
-  crc_rate: ''
+  crc_rate: '',
+  legal_name: '',
+  legal_id: '',
+  address: '',
+  public_email: ''
 });
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -41,6 +45,27 @@ const validators = {
     if (v === '') return '';
     if (/^\d{8}$/.test(v)) v = '506' + v; // número de Costa Rica sin código de país
     if (!/^\d{10,15}$/.test(v)) throw new Error('El WhatsApp debe ser un número de 8 dígitos (Costa Rica) o con código de país.');
+    return v;
+  },
+  legal_name: (v) => {
+    v = String(v ?? '').trim();
+    if (v.length > 120) throw new Error('El nombre o razón social es muy largo (máximo 120 caracteres).');
+    return v;
+  },
+  legal_id: (v) => {
+    v = String(v ?? '').trim();
+    if (v.length > 30) throw new Error('La cédula es muy larga (máximo 30 caracteres).');
+    return v;
+  },
+  address: (v) => {
+    v = String(v ?? '').trim();
+    if (v.length > 200) throw new Error('La dirección es muy larga (máximo 200 caracteres).');
+    return v;
+  },
+  public_email: (v) => {
+    v = String(v ?? '').trim();
+    if (v === '') return '';
+    if (v.length > 150 || !EMAIL_RE.test(v)) throw new Error('El correo de contacto público no es válido.');
     return v;
   },
   crc_rate: (v) => {

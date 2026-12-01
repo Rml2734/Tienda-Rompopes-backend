@@ -12,6 +12,10 @@ router.get('/public', async (req, res) => {
       sinpe_number: s.sinpe_number,
       sinpe_name: s.sinpe_name,
       whatsapp: s.whatsapp,
+      legal_name: s.legal_name,
+      legal_id: s.legal_id,
+      address: s.address,
+      public_email: s.public_email,
       crc_rate: Number(s.crc_rate) || null,
       payment_methods: enabledMethods(s),
       demo_mode: process.env.DEMO_MODE === 'true'

@@ -67,6 +67,11 @@ router.post('/', async (req, res) => {
             return res.status(400).json({ error: 'Ese método de pago no está disponible.' });
         }
 
+        // Venta de bebidas con alcohol: se exige confirmar la mayoría de edad y aceptar los términos
+        if (b.is_adult !== true || b.accepted_terms !== true) {
+            return res.status(400).json({ error: 'Debe confirmar que es mayor de 18 años y aceptar los Términos y la Política de Privacidad.' });
+        }
+
         // Totales calculados por el servidor (se ignoran subtotal/total/precios del navegador)
         const priced = await priceOrder(b.items);
 
@@ -104,8 +109,8 @@ router.post('/', async (req, res) => {
             result = await db.query(
             `INSERT INTO orders (
                 customer_name, customer_email, customer_phone, customer_address,
-                customer_city, customer_postal_code, items, subtotal, shipping, total, payment_method, payment_intent_id, payment_status
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                customer_city, customer_postal_code, items, subtotal, shipping, total, payment_method, payment_intent_id, payment_status, terms_accepted_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
             RETURNING *`,
             [customer_name, customer_email, customer_phone, customer_address, customer_city,
              customer_postal_code, JSON.stringify(priced.items), priced.subtotal, priced.shipping,

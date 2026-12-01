@@ -1,4 +1,6 @@
 // migrate.js - crea las tablas que falten y agrega las columnas nuevas. Se puede correr varias veces sin problema.
+// Lee el archivo .env cuando se corre en tu PC (en Docker las variables ya vienen del servidor)
+require('dotenv').config();
 const { Pool } = require('pg');
 
 const pool = new Pool({
@@ -94,6 +96,9 @@ const createTablesQuery = `
 
     -- Estado del pago: 'pending' (falta pagar o confirmar) o 'paid' (pagado)
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status VARCHAR(20) DEFAULT 'pending';
+
+    -- Constancia de cuándo el cliente confirmó ser mayor de edad y aceptó los términos
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMP WITH TIME ZONE;
 
     -- Los pedidos con tarjeta ya estaban pagados
     UPDATE orders SET payment_status = 'paid'
