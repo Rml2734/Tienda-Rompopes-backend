@@ -1,5 +1,5 @@
 const authenticateToken = require('../middleware/auth');
-const { priceOrder } = require('../config/catalog');
+const { priceOrder, reserveStock, releaseStock, adjustStockByItems, OrderError } = require('../config/catalog');
 const express = require('express');
 const router = express.Router();
 const db = require('../config/database');
@@ -26,7 +26,7 @@ router.post('/create-payment-intent', async (req, res) => {
             return res.status(400).json({ error: 'El pago con tarjeta no está disponible.' });
         }
         // El monto lo calcula el servidor con los precios oficiales; se ignora cualquier monto del navegador
-        const priced = priceOrder(req.body.items);
+        const priced = await priceOrder(req.body.items);
 
         const paymentIntent = await getStripe().paymentIntents.create({
             amount: priced.totalCents,
@@ -36,8 +36,11 @@ router.post('/create-payment-intent', async (req, res) => {
 
         res.status(200).json({ clientSecret: paymentIntent.client_secret });
     } catch (error) {
+        if (error.isOrderError) {
+            return res.status(error.status).json({ error: error.message });
+        }
         console.error('Error al crear la intención de pago:', error.message);
-        res.status(400).json({ error: error.message || 'Error al crear la intención de pago.' });
+        res.status(500).json({ error: 'Error al crear la intención de pago.' });
     }
 });
 
@@ -65,7 +68,7 @@ router.post('/', async (req, res) => {
         }
 
         // Totales calculados por el servidor (se ignoran subtotal/total/precios del navegador)
-        const priced = priceOrder(b.items);
+        const priced = await priceOrder(b.items);
 
         if (payment_method === 'credit-card') {
             if (!payment_intent_id) {
@@ -85,7 +88,20 @@ router.post('/', async (req, res) => {
             }
         }
 
-        const result = await db.query(
+        // Descontar el stock (si falla, no se crea el pedido)
+        let reserved;
+        try {
+            reserved = await reserveStock(priced.lines);
+        } catch (stockError) {
+            if (stockError.isOrderError && payment_method === 'credit-card') {
+                stockError.message += ' Tu pago con tarjeta ya se realizó: contactanos para el reembolso.';
+            }
+            throw stockError;
+        }
+
+        let result;
+        try {
+            result = await db.query(
             `INSERT INTO orders (
                 customer_name, customer_email, customer_phone, customer_address,
                 customer_city, customer_postal_code, items, subtotal, shipping, total, payment_method, payment_intent_id, payment_status
@@ -95,7 +111,11 @@ router.post('/', async (req, res) => {
              customer_postal_code, JSON.stringify(priced.items), priced.subtotal, priced.shipping,
              priced.total, payment_method, payment_intent_id,
              payment_method === 'credit-card' ? 'paid' : 'pending']
-        );
+            );
+        } catch (insertError) {
+            await releaseStock(reserved); // no se creó el pedido: se devuelve el stock
+            throw insertError;
+        }
         const newOrder = result.rows[0];
 
         try {
@@ -110,8 +130,8 @@ router.post('/', async (req, res) => {
             order: { id: newOrder.id, total: priced.total, payment_method, payment_status: newOrder.payment_status }
         });
     } catch (error) {
-        if (/carrito|Producto|Cantidad/.test(error.message)) {
-            return res.status(400).json({ error: error.message });
+        if (error.isOrderError) {
+            return res.status(error.status).json({ error: error.message });
         }
         console.error('Error creando pedido:', error.message);
         res.status(500).json({ error: 'Error interno del servidor' });
@@ -381,12 +401,22 @@ router.put('/:id/status', authenticateToken, async (req, res) => {
         }
         
         const updatedOrder = result.rows[0];
-        
+
+        // Al cancelar se devuelve el stock; si se reactiva un pedido cancelado, se vuelve a descontar
+        try {
+            if (status === 'cancelled' && oldStatus !== 'cancelled') {
+                await adjustStockByItems(updatedOrder.items, 1);
+            } else if (oldStatus === 'cancelled' && status !== 'cancelled') {
+                await adjustStockByItems(updatedOrder.items, -1);
+            }
+        } catch (stockError) {
+            console.error('Error ajustando stock:', stockError.message);
+        }
+
         try {
             await sendStatusUpdate(updatedOrder, oldStatus, status);
-            console.log('Email de actualización enviado a:', updatedOrder.customer_email);
         } catch (emailError) {
-            console.error('Error enviando email de actualización:', emailError);
+            console.error('Error enviando email de actualización:', emailError.message);
         }
         
         res.json(updatedOrder);

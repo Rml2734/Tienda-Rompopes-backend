@@ -63,6 +63,35 @@ const createTablesQuery = `
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
     );
 
+    -- Productos de la tienda (se administran desde el panel)
+    CREATE TABLE IF NOT EXISTS products (
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(100) NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        price NUMERIC(10, 2) NOT NULL CHECK (price > 0),
+        image_url VARCHAR(255) NOT NULL DEFAULT '',
+        stock INTEGER CHECK (stock >= 0),            -- vacío (NULL) = sin control de stock
+        active BOOLEAN NOT NULL DEFAULT TRUE,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS products_name_unique ON products (lower(name));
+
+    -- Solo la primera vez (si la tabla está vacía): los productos que ya tenía la tienda
+    INSERT INTO products (name, description, price, image_url, sort_order)
+    SELECT v.name, v.description, v.price, v.image_url, v.sort_order
+    FROM (VALUES
+        ('Rompope Tradicional', '', 12.99::numeric, '/images/RompopeTradicional.jpg', 1),
+        ('Crema de Higos',      '', 15.99::numeric, '/images/CremaDeHigos.jpg',        2),
+        ('Crema de Caramelo',   '', 18.99::numeric, '/images/CremaDeCaramelo.jpg',     3),
+        ('Crema de Moka',       '', 14.99::numeric, '/images/rompopemoka.jpg',         4),
+        ('Crema de Chocolate',  '', 14.99::numeric, '/images/rompopemoka.jpg',         5),
+        ('Crema de mani',       '', 14.99::numeric, '/images/cremademani.jpg',         6),
+        ('Rompope de Coco',     '', 12.99::numeric, '/images/RompopeDeCoco.jpg',       7)
+    ) AS v(name, description, price, image_url, sort_order)
+    WHERE NOT EXISTS (SELECT 1 FROM products);
+
     -- Estado del pago: 'pending' (falta pagar o confirmar) o 'paid' (pagado)
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status VARCHAR(20) DEFAULT 'pending';
 

@@ -9,6 +9,8 @@ const adminRoutes = require('./routes/admin');
 const reviewRoutes = require('./routes/reviews');
 const contactRoutes = require('./routes/contact'); 
 const settingsRoutes = require('./routes/settings');
+const productsRoutes = require('./routes/products');
+const path = require('path');
 const rateLimit = require('./middleware/rateLimit');
 
 dotenv.config();
@@ -55,6 +57,8 @@ const corsOptions = {
 app.use(cors(corsOptions));
 
 app.set('trust proxy', 1); // detrás de Caddy/Cloudflare
+// Las fotos de productos llegan como data URL: se permite un cuerpo mayor solo en esa ruta (antes del límite general)
+app.use('/api/products/admin/image', express.json({ limit: '4mb' }));
 app.use(express.json({ limit: '100kb' }));
 
 // Límites de intentos
@@ -63,6 +67,7 @@ app.use('/api/admin/change-password', rateLimit({ max: 6, windowMs: 15 * 60 * 10
 app.use('/api/orders/track', rateLimit({ max: 20, windowMs: 10 * 60 * 1000 }));
 app.use('/api/reviews', rateLimit({ max: 15, windowMs: 10 * 60 * 1000 }));
 app.use('/api/contact', rateLimit({ max: 10, windowMs: 10 * 60 * 1000 }));
+app.use('/api/products/admin/image', rateLimit({ max: 40, windowMs: 10 * 60 * 1000 }));
 
 // Middleware de logging
 app.use((req, res, next) => {
@@ -74,6 +79,14 @@ app.use((req, res, next) => {
 app.use('/api/orders', orderRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/products', productsRoutes);
+
+// Fotos de productos subidas desde el panel (nombres aleatorios, no se pueden ejecutar)
+app.use('/uploads', express.static(process.env.UPLOADS_DIR || path.join(__dirname, 'uploads'), {
+  maxAge: '30d',
+  immutable: true,
+  setHeaders: (res) => { res.setHeader('X-Content-Type-Options', 'nosniff'); }
+}));
 app.use('/api/reviews', reviewRoutes); 
 app.use('/api/contact', contactRoutes);
 
