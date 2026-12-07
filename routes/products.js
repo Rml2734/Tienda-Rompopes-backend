@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const router = express.Router();
 const db = require('../config/database');
 const authenticateToken = require('../middleware/auth');
+const { LIMITS, getCurrency, roundFor } = require('../services/currency');
 
 const UPLOADS_DIR = process.env.UPLOADS_DIR || path.join(__dirname, '..', 'uploads');
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -36,7 +37,7 @@ router.get('/', async (req, res) => {
 // ---------- Validación ----------
 const IMAGE_URL_RE = /^(\/(uploads|images)\/[A-Za-z0-9._-]+|https:\/\/[^\s"'<>]+)$/;
 
-function cleanProduct(body) {
+function cleanProduct(body, currency = 'USD') {
     const b = body || {};
     const name = String(b.name ?? '').trim();
     if (name.length < 2 || name.length > 100) throw new Error('El nombre debe tener entre 2 y 100 caracteres.');
@@ -45,8 +46,9 @@ function cleanProduct(body) {
     if (description.length > 500) throw new Error('La descripción es muy larga (máximo 500 caracteres).');
 
     const price = Number(String(b.price ?? '').replace(',', '.'));
-    if (!Number.isFinite(price) || price < 0.5 || price > 100000) {
-        throw new Error('El precio debe ser un número entre 0.50 y 100000.');
+    const [minPrice, maxPrice] = LIMITS[currency].price;
+    if (!Number.isFinite(price) || price < minPrice || price > maxPrice) {
+        throw new Error(`El precio debe ser un número entre ${minPrice} y ${maxPrice}.`);
     }
 
     let stock = null; // vacío = sin control de stock
@@ -65,7 +67,7 @@ function cleanProduct(body) {
     return {
         name,
         description,
-        price: Math.round(price * 100) / 100,
+        price: roundFor(price, currency),
         stock,
         active: b.active === true || b.active === 'true',
         image_url
@@ -105,7 +107,7 @@ router.get('/admin/all', authenticateToken, async (req, res) => {
 
 router.post('/admin', authenticateToken, async (req, res) => {
     try {
-        const p = cleanProduct(req.body);
+        const p = cleanProduct(req.body, await getCurrency());
         const result = await db.query(
             `INSERT INTO products (name, description, price, image_url, stock, active, sort_order)
              VALUES ($1, $2, $3, $4, $5, $6, COALESCE((SELECT MAX(sort_order) + 1 FROM products), 0))
@@ -127,7 +129,7 @@ router.put('/admin/:id', authenticateToken, async (req, res) => {
     try {
         const id = Number(req.params.id);
         if (!Number.isInteger(id)) return res.status(400).json({ error: 'Producto no válido.' });
-        const p = cleanProduct(req.body);
+        const p = cleanProduct(req.body, await getCurrency());
 
         const before = await db.query('SELECT image_url FROM products WHERE id = $1', [id]);
         if (before.rows.length === 0) return res.status(404).json({ error: 'Producto no encontrado.' });

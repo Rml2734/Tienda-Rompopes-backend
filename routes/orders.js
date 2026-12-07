@@ -5,8 +5,9 @@ const router = express.Router();
 const db = require('../config/database');
 
 // Importar el servicio de email
-const { sendOrderConfirmation, sendStatusUpdate, sendPaymentConfirmed } = require('../services/emailService');
+const { sendOrderConfirmation, sendStatusUpdate, sendPaymentConfirmed, sendShippingQuoted } = require('../services/emailService');
 const { getSettings, enabledMethods } = require('../services/settings');
+const { LIMITS } = require('../services/currency');
 
 // =========================================================================
 // AGREGAR ESTO para la integración con Stripe
@@ -26,7 +27,10 @@ router.post('/create-payment-intent', async (req, res) => {
             return res.status(400).json({ error: 'El pago con tarjeta no está disponible.' });
         }
         // El monto lo calcula el servidor con los precios oficiales; se ignora cualquier monto del navegador
-        const priced = await priceOrder(req.body.items);
+        const priced = await priceOrder(req.body.items, req.body.delivery);
+        if (priced.delivery.pending) {
+            return res.status(400).json({ error: 'Para pagar con tarjeta primero necesitamos cotizar el envío. Elija otro método de pago.' });
+        }
 
         const paymentIntent = await getStripe().paymentIntents.create({
             amount: priced.totalCents,
@@ -73,7 +77,10 @@ router.post('/', async (req, res) => {
         }
 
         // Totales calculados por el servidor (se ignoran subtotal/total/precios del navegador)
-        const priced = await priceOrder(b.items);
+        const priced = await priceOrder(b.items, b.delivery);
+        if (priced.delivery.pending && payment_method === 'credit-card') {
+            return res.status(400).json({ error: 'Para pagar con tarjeta primero necesitamos cotizar el envío. Elija otro método de pago.' });
+        }
 
         if (payment_method === 'credit-card') {
             if (!payment_intent_id) {
@@ -109,13 +116,15 @@ router.post('/', async (req, res) => {
             result = await db.query(
             `INSERT INTO orders (
                 customer_name, customer_email, customer_phone, customer_address,
-                customer_city, customer_postal_code, items, subtotal, shipping, total, payment_method, payment_intent_id, payment_status, terms_accepted_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
+                customer_city, customer_postal_code, items, subtotal, shipping, total, payment_method, payment_intent_id, payment_status, terms_accepted_at,
+                delivery_type, delivery_zone, delivery_place, shipping_pending, currency
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), $14, $15, $16, $17, $18)
             RETURNING *`,
             [customer_name, customer_email, customer_phone, customer_address, customer_city,
              customer_postal_code, JSON.stringify(priced.items), priced.subtotal, priced.shipping,
              priced.total, payment_method, payment_intent_id,
-             payment_method === 'credit-card' ? 'paid' : 'pending']
+             payment_method === 'credit-card' ? 'paid' : 'pending',
+             priced.delivery.type, priced.delivery.zone, priced.delivery.place, priced.delivery.pending, priced.currency]
             );
         } catch (insertError) {
             await releaseStock(reserved); // no se creó el pedido: se devuelve el stock
@@ -132,7 +141,7 @@ router.post('/', async (req, res) => {
         // Solo se devuelve lo que la tienda necesita para mostrar la confirmación
         res.status(201).json({
             message: 'Pedido creado exitosamente',
-            order: { id: newOrder.id, total: priced.total, payment_method, payment_status: newOrder.payment_status }
+            order: { id: newOrder.id, total: priced.total, payment_method, payment_status: newOrder.payment_status, shipping_pending: priced.delivery.pending, delivery_type: priced.delivery.type, currency: priced.currency }
         });
     } catch (error) {
         if (error.isOrderError) {
@@ -153,7 +162,7 @@ router.post('/track', async (req, res) => {
         }
         const result = await db.query(
             `SELECT id, created_at, status, total, payment_method, payment_status, customer_name,
-                    customer_address, customer_city, customer_phone, items
+                    customer_address, customer_city, customer_phone, items, shipping_pending, delivery_type, delivery_place, currency
              FROM orders WHERE id = $1 AND lower(customer_email) = lower($2)`,
             [id, email]
         );
@@ -462,6 +471,45 @@ router.put('/:id/payment-status', authenticateToken, async (req, res) => {
         res.json(updated);
     } catch (error) {
         console.error('Error actualizando pago:', error.message);
+        res.status(500).json({ error: 'Error interno del servidor' });
+    }
+});
+
+// Fijar el costo de envío de un pedido "por cotizar" (solo administrador)
+router.put('/:id/shipping', authenticateToken, async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        const amount = Number(String((req.body && req.body.amount) ?? '').replace(',', '.'));
+        if (!Number.isInteger(id) || !Number.isFinite(amount) || amount < 0) {
+            return res.status(400).json({ error: 'Escriba un costo de envío válido.' });
+        }
+
+        const found = await db.query('SELECT id, subtotal, shipping_pending, currency FROM orders WHERE id = $1', [id]);
+        if (found.rows.length === 0) return res.status(404).json({ error: 'Pedido no encontrado' });
+        const maxShipping = LIMITS[found.rows[0].currency || 'USD'].shipping;
+        if (amount > maxShipping) {
+            return res.status(400).json({ error: `El costo de envío debe ser un número entre 0 y ${maxShipping}.` });
+        }
+        if (!found.rows[0].shipping_pending) {
+            return res.status(400).json({ error: 'Este pedido ya tiene el envío definido.' });
+        }
+
+        const shipping = found.rows[0].currency === 'CRC' ? Math.round(amount) : Math.round(amount * 100) / 100;
+        const total = Math.round((Number(found.rows[0].subtotal) + shipping) * 100) / 100;
+        const result = await db.query(
+            'UPDATE orders SET shipping = $1, total = $2, shipping_pending = FALSE, updated_at = NOW() WHERE id = $3 RETURNING *',
+            [shipping, total, id]
+        );
+        const updated = result.rows[0];
+
+        try {
+            await sendShippingQuoted(updated);
+        } catch (emailError) {
+            console.error('Error enviando aviso de envío cotizado:', emailError.message);
+        }
+        res.json(updated);
+    } catch (error) {
+        console.error('Error fijando el envío:', error.message);
         res.status(500).json({ error: 'Error interno del servidor' });
     }
 });

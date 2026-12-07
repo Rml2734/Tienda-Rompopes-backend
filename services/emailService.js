@@ -1,5 +1,6 @@
 const nodemailer = require('nodemailer');
 const { getSettings } = require('./settings');
+const { fmt } = require('./currency');
 
 // Transporte de Gmail (EMAIL_USER y EMAIL_PASS vienen del .env)
 const transporter = nodemailer.createTransport({
@@ -17,7 +18,8 @@ const esc = (value) => String(value ?? '').replace(/[&<>"']/g, c => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
 ));
 
-const money = (n) => `$${Number(n || 0).toFixed(2)}`;
+// Dinero en la moneda del pedido ($12.99 o ₡6 500)
+const money = (n, order) => fmt(n, order && order.currency);
 
 const PAYMENT_LABELS = {
     'sinpe': 'SINPE Móvil',
@@ -53,19 +55,19 @@ const itemsTable = (order) => `
         ${(order.items || []).map(item => `
         <tr>
             <td style="padding: 10px; border-bottom: 1px solid #ddd;">${esc(item.name)}</td>
-            <td style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">${money(item.price)}</td>
+            <td style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">${money(item.price, order)}</td>
             <td style="padding: 10px; text-align: center; border-bottom: 1px solid #ddd;">${esc(item.quantity)}</td>
-            <td style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">${money(item.price * item.quantity)}</td>
+            <td style="padding: 10px; text-align: right; border-bottom: 1px solid #ddd;">${money(item.price * item.quantity, order)}</td>
         </tr>`).join('')}
-        <tr><td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Subtotal:</td><td style="padding: 10px; text-align: right;">${money(order.subtotal)}</td></tr>
-        <tr><td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Envío:</td><td style="padding: 10px; text-align: right;">${money(order.shipping)}</td></tr>
-        <tr><td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Total:</td><td style="padding: 10px; text-align: right; font-weight: bold;">${money(order.total)}</td></tr>
+        <tr><td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Subtotal:</td><td style="padding: 10px; text-align: right;">${money(order.subtotal, order)}</td></tr>
+        <tr><td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Envío:</td><td style="padding: 10px; text-align: right;">${order.shipping_pending ? 'Por cotizar' : (order.delivery_type === 'pickup' ? 'Retiro en local' : money(order.shipping, order))}</td></tr>
+        <tr><td colspan="3" style="padding: 10px; text-align: right; font-weight: bold;">Total:</td><td style="padding: 10px; text-align: right; font-weight: bold;">${money(order.total, order)}</td></tr>
     </table>`;
 
 // Monto en colones aproximado si la dueña configuró el tipo de cambio
-const crcText = (total, settings) => {
+const crcText = (total, settings, currency) => {
     const rate = Number(settings.crc_rate);
-    if (!rate) return '';
+    if (!rate || currency === 'CRC') return ''; // si ya se cobra en colones, no hay equivalente que mostrar
     return ` (aprox. ₡${Math.round(Number(total) * rate).toLocaleString('es-CR')})`;
 };
 
@@ -76,7 +78,7 @@ const sinpeInstructions = (order, settings) => {
     return `
         <div style="background: #fff8ec; border: 1px solid ${COLOR}; border-radius: 8px; padding: 14px; margin: 16px 0;">
             <h3 style="margin-top: 0;">Cómo pagar por SINPE Móvil</h3>
-            <p>Enviá <strong>${money(order.total)}</strong>${crcText(order.total, settings)} al número
+            <p>Enviá <strong>${money(order.total, order)}</strong>${crcText(order.total, settings, order.currency)} al número
                <strong>${esc(settings.sinpe_number)}</strong>${settings.sinpe_name ? ` a nombre de <strong>${esc(settings.sinpe_name)}</strong>` : ''}.</p>
             <p>En el detalle del SINPE escribí: <strong>Pedido #${esc(order.id)}</strong>.</p>
             ${wa}
@@ -84,7 +86,21 @@ const sinpeInstructions = (order, settings) => {
         </div>`;
 };
 
+// Dónde se entrega (zona, retiro o por cotizar)
+const deliveryLine = (order) => {
+    if (order.delivery_type === 'pickup') return `<p><strong>Entrega:</strong> ${esc(order.delivery_place || 'Retiro en local')}</p>`;
+    if (order.delivery_type === 'quote') return `<p><strong>Entrega:</strong> ${esc(order.delivery_place || 'Otro lugar')} (envío por cotizar)</p>`;
+    if (order.delivery_type === 'zone') return `<p><strong>Entrega en:</strong> ${esc(order.delivery_place)} (${esc(order.delivery_zone)})</p>`;
+    return '';
+};
+
 const paymentNote = (order, settings) => {
+    if (order.shipping_pending) {
+        return `<div style="background: #fff8ec; border: 1px solid ${COLOR}; border-radius: 8px; padding: 14px; margin: 16px 0;">
+            <strong>Falta cotizar el envío.</strong>
+            <p>${esc(settings.business_name)} le escribirá con el costo de envío y el total final de su pedido, y le explicará cómo pagar. Su pedido no se prepara hasta confirmar el total.</p>
+        </div>`;
+    }
     if (order.payment_method === 'sinpe') return sinpeInstructions(order, settings);
     if (order.payment_method === 'cash') return '<p><strong>Pago contra entrega:</strong> pagás cuando recibís tu pedido.</p>';
     return '<p><strong>Pago con tarjeta:</strong> recibido correctamente.</p>';
@@ -116,6 +132,7 @@ async function sendOrderConfirmation(order) {
                 ${itemsTable(order)}
                 <h3>Información de envío:</h3>
                 <p>${esc(order.customer_name)}<br>${esc(order.customer_address)}<br>${esc(order.customer_city)}<br>${esc(order.customer_phone || 'Teléfono no proporcionado')}</p>
+                ${deliveryLine(order)}
                 <p><strong>Método de pago:</strong> ${esc(payLabel)}</p>
                 ${paymentNote(order, settings)}
                 <p>Podés seguir tu pedido con tu número de pedido y tu correo.</p>
@@ -137,6 +154,8 @@ async function sendOrderConfirmation(order) {
                 <strong>Código postal:</strong> ${esc(order.customer_postal_code)}</p>
                 <h3>Detalle del pedido #${esc(order.id)}</h3>
                 ${itemsTable(order)}
+                ${deliveryLine(order)}
+                ${order.shipping_pending ? '<p><strong style="color:#d35400">ENVÍO POR COTIZAR:</strong> fijá el costo de envío en el panel (Pedidos) para avisarle el total al cliente.</p>' : ''}
                 <p><strong>Método de pago:</strong> ${esc(payLabel)}${order.payment_method === 'sinpe' ? ' — <strong>pendiente de confirmar el pago</strong> (confirmalo en el panel cuando llegue el SINPE)' : ''}</p>
                 <p><strong>Fecha:</strong> ${esc(new Date().toLocaleString('es-CR'))}</p>
                 <p>Revisá el panel de administración para más detalles.</p>
@@ -193,13 +212,36 @@ async function sendPaymentConfirmed(order) {
             subject: `Pago confirmado - pedido #${order.id} - ${name}`,
             html: layout('¡Pago confirmado!', `
                 <p>Hola ${esc(order.customer_name)},</p>
-                <p>Confirmamos el pago de tu pedido <strong>#${esc(order.id)}</strong> por <strong>${money(order.total)}</strong>. ¡Gracias!</p>
+                <p>Confirmamos el pago de tu pedido <strong>#${esc(order.id)}</strong> por <strong>${money(order.total, order)}</strong>. ¡Gracias!</p>
                 <p>Ya estamos trabajando en tu pedido. Podés seguirlo con tu número de pedido y tu correo.</p>
             `, name)
         });
         console.log('Email de pago confirmado enviado a:', order.customer_email);
     } catch (error) {
         console.error('Error enviando email de pago confirmado:', error.message);
+    }
+}
+
+// Aviso al cliente cuando se fija el costo de envío de un pedido "por cotizar"
+async function sendShippingQuoted(order) {
+    try {
+        const settings = await getSettings();
+        const name = settings.business_name;
+        await send({
+            from: `"${name}" <${process.env.EMAIL_USER}>`,
+            to: order.customer_email,
+            subject: `Envío confirmado - pedido #${order.id} - ${name}`,
+            html: layout('Costo de envío confirmado', `
+                <p>Hola ${esc(order.customer_name)},</p>
+                <p>Ya definimos el costo de envío de su pedido <strong>#${esc(order.id)}</strong>.</p>
+                ${itemsTable(order)}
+                ${deliveryLine(order)}
+                ${paymentNote(order, settings)}
+            `, name)
+        });
+        console.log('Email de envío cotizado enviado a:', order.customer_email);
+    } catch (error) {
+        console.error('Error enviando email de envío cotizado:', error.message);
     }
 }
 
@@ -248,6 +290,7 @@ module.exports = {
     sendOrderConfirmation,
     sendStatusUpdate,
     sendPaymentConfirmed,
+    sendShippingQuoted,
     sendContactNotification,
     sendNewsletterNotification
 };

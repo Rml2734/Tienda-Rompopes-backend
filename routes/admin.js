@@ -5,6 +5,8 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken'); 
 const path = require('path');
 const { getSettings, saveSettings, getAdminHash, setAdminHash, isTokenRevoked } = require('../services/settings');
+const { getShippingConfig, saveShippingConfig } = require('../services/shipping');
+const { convertCurrency } = require('../services/currencyConversion');
 
 // Cargar variables de entorno para usar la contraseña segura
 //require('dotenv').config({ path: path.join(__dirname, '../../.env') });  //descomentar para uso local
@@ -82,6 +84,38 @@ router.put('/settings', authenticateAdmin, async (req, res) => {
         // Los mensajes de validación son para mostrar; 400 (no 401/403) para no cerrar la sesión
         console.error('Configuración rechazada:', error.message);
         res.status(400).json({ error: error.message || 'No se pudo guardar la configuración.' });
+    }
+});
+
+// Cambiar la moneda de la tienda (dólares / colones) convirtiendo todos los precios
+router.post('/currency', authenticateAdmin, async (req, res) => {
+    try {
+        const { currency, rate } = req.body || {};
+        const result = await convertCurrency(currency, rate);
+        res.json({ message: 'Moneda cambiada', ...result });
+    } catch (error) {
+        console.error('Cambio de moneda rechazado:', error.message);
+        res.status(400).json({ error: error.message || 'No se pudo cambiar la moneda.' });
+    }
+});
+
+// Zonas de envío, retiro en local y "otros lugares"
+router.get('/shipping', authenticateAdmin, async (req, res) => {
+    try {
+        res.json(await getShippingConfig());
+    } catch (error) {
+        console.error('Error leyendo envíos:', error.message);
+        res.status(500).json({ error: 'Error interno del servidor' });
+    }
+});
+
+router.put('/shipping', authenticateAdmin, async (req, res) => {
+    try {
+        const saved = await saveShippingConfig(req.body || {});
+        res.json({ message: 'Envíos guardados', shipping: saved });
+    } catch (error) {
+        console.error('Envíos rechazados:', error.message);
+        res.status(400).json({ error: error.message || 'No se pudo guardar la configuración de envíos.' });
     }
 });
 

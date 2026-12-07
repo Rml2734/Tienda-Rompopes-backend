@@ -1,7 +1,11 @@
 // Catálogo: los precios y el stock salen de la tabla "products" (se administran desde el panel).
 // El servidor SIEMPRE usa estos precios, nunca los que manda el navegador.
 const db = require('./database');
+const { getSettings } = require('../services/settings');
+const { getShippingConfig, resolveDelivery } = require('../services/shipping');
+const { getCurrency } = require('../services/currency');
 
+// Costo de envío por defecto si no hay uno configurado en el panel
 const SHIPPING = 5.00;
 
 // Error con mensaje seguro para mostrar al cliente y un código HTTP
@@ -15,7 +19,7 @@ class OrderError extends Error {
 
 // Valida los items del carrito y calcula los totales con los precios de la base de datos.
 // Devuelve { items, lines, subtotal, shipping, total, totalCents } o lanza OrderError.
-async function priceOrder(rawItems) {
+async function priceOrder(rawItems, delivery) {
   if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 30) {
     throw new OrderError('El carrito está vacío o es inválido.');
   }
@@ -60,7 +64,20 @@ async function priceOrder(rawItems) {
     lines.push({ id: product.id, name, quantity, tracked });
   }
 
-  const shippingCents = Math.round(SHIPPING * 100);
+  // Envío: por zona si la dueña configuró zonas; si no, el costo fijo de Configuración
+  const currency = await getCurrency();
+  const shippingConfig = await getShippingConfig();
+  let deliveryInfo;
+  if (shippingConfig.zones.length === 0) {
+    const configured = Number((await getSettings()).shipping_cost);
+    deliveryInfo = {
+      type: 'flat', zone: '', place: '', pending: false,
+      shippingCents: Math.round((Number.isFinite(configured) && configured >= 0 ? configured : SHIPPING) * 100)
+    };
+  } else {
+    deliveryInfo = resolveDelivery(shippingConfig, delivery, subtotalCents, (msg) => new OrderError(msg), currency);
+  }
+  const shippingCents = deliveryInfo.shippingCents;
   const totalCents = subtotalCents + shippingCents;
   return {
     items,
@@ -68,7 +85,9 @@ async function priceOrder(rawItems) {
     subtotal: subtotalCents / 100,
     shipping: shippingCents / 100,
     total: totalCents / 100,
-    totalCents
+    totalCents,
+    currency,
+    delivery: deliveryInfo
   };
 }
 

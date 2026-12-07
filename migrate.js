@@ -94,6 +94,22 @@ const createTablesQuery = `
     ) AS v(name, description, price, image_url, sort_order)
     WHERE NOT EXISTS (SELECT 1 FROM products);
 
+    -- Entrega: zona o retiro elegido, y si el envío está por cotizar
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_type VARCHAR(10);
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone VARCHAR(100);
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_place VARCHAR(100);
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_pending BOOLEAN NOT NULL DEFAULT FALSE;
+
+    -- Moneda en que se hizo cada pedido (los anteriores son en dólares)
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS currency VARCHAR(3) NOT NULL DEFAULT 'USD';
+
+    -- Textos legales editables desde el panel (solo se guarda lo que la dueña modifica)
+    CREATE TABLE IF NOT EXISTS legal_documents (
+        slug VARCHAR(20) PRIMARY KEY,
+        body TEXT NOT NULL,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );
+
     -- Estado del pago: 'pending' (falta pagar o confirmar) o 'paid' (pagado)
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status VARCHAR(20) DEFAULT 'pending';
 

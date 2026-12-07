@@ -10,6 +10,7 @@ const reviewRoutes = require('./routes/reviews');
 const contactRoutes = require('./routes/contact'); 
 const settingsRoutes = require('./routes/settings');
 const productsRoutes = require('./routes/products');
+const legalRoutes = require('./routes/legal');
 const path = require('path');
 const rateLimit = require('./middleware/rateLimit');
 
@@ -80,6 +81,7 @@ app.use('/api/orders', orderRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/products', productsRoutes);
+app.use('/api/legal', legalRoutes);
 
 // Fotos de productos subidas desde el panel (nombres aleatorios, no se pueden ejecutar)
 app.use('/uploads', express.static(process.env.UPLOADS_DIR || path.join(__dirname, 'uploads'), {

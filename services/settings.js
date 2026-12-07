@@ -1,6 +1,7 @@
 // Configuración del negocio guardada en la base de datos (tabla "settings").
 // Así la dueña puede cambiar correo, SINPE, WhatsApp y contraseña desde el panel, sin tocar el servidor.
 const db = require('../config/database');
+const { LIMITS } = require('./currency');
 
 const defaults = () => ({
   business_name: 'Rompopes Don Nino',
@@ -12,10 +13,26 @@ const defaults = () => ({
   legal_name: '',
   legal_id: '',
   address: '',
-  public_email: ''
+  public_email: '',
+  currency: 'USD',
+  shipping_cost: '5',
+  site_description: 'Disfruta del verdadero sabor del rompope tradicional. Elaborado con los mejores ingredientes y recetas familiares que perduran generación tras generación.',
+  contact_address: 'Curridabat, San José, Costa Rica',
+  contact_phone: '',
+  contact_schedule: 'Lun - Sab: 8:00 AM - 4:00 PM',
+  facebook_url: 'https://www.facebook.com/rompopeycremasdonnino',
+  instagram_url: ''
 });
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Enlaces de redes sociales: vacío (se oculta el ícono) o una dirección https
+function socialUrl(v, name) {
+  v = String(v ?? '').trim();
+  if (v === '') return '';
+  if (v.length > 200 || !/^https:\/\/[^\s"'<>]+$/.test(v)) throw new Error(`El enlace de ${name} debe empezar con https:// y no tener espacios.`);
+  return v;
+}
 
 // Cada validador devuelve el valor limpio o lanza Error con un mensaje para mostrar en el panel
 const validators = {
@@ -68,6 +85,37 @@ const validators = {
     if (v.length > 150 || !EMAIL_RE.test(v)) throw new Error('El correo de contacto público no es válido.');
     return v;
   },
+  shipping_cost: (v, currency = 'USD') => {
+    v = String(v ?? '').trim().replace(',', '.');
+    const n = Number(v);
+    const max = LIMITS[currency].shipping;
+    if (v === '' || !Number.isFinite(n) || n < 0 || n > max) {
+      throw new Error(`El costo de envío debe ser un número entre 0 y ${max}.`);
+    }
+    return String(currency === 'CRC' ? Math.round(n) : Math.round(n * 100) / 100);
+  },
+  site_description: (v) => {
+    v = String(v ?? '').trim();
+    if (v.length > 400) throw new Error('La descripción del pie de página es muy larga (máximo 400 caracteres).');
+    return v;
+  },
+  contact_address: (v) => {
+    v = String(v ?? '').trim();
+    if (v.length > 150) throw new Error('La ubicación es muy larga (máximo 150 caracteres).');
+    return v;
+  },
+  contact_phone: (v) => {
+    v = String(v ?? '').trim();
+    if (v.length > 40 || !/^[0-9+()\s-]*$/.test(v)) throw new Error('El teléfono solo puede llevar números, espacios, +, - y paréntesis.');
+    return v;
+  },
+  contact_schedule: (v) => {
+    v = String(v ?? '').trim();
+    if (v.length > 100) throw new Error('El horario es muy largo (máximo 100 caracteres).');
+    return v;
+  },
+  facebook_url: (v) => socialUrl(v, 'Facebook'),
+  instagram_url: (v) => socialUrl(v, 'Instagram'),
   crc_rate: (v) => {
     v = String(v ?? '').trim().replace(',', '.');
     if (v === '') return '';
@@ -84,6 +132,9 @@ async function getSettings() {
     for (const row of result.rows) {
       if (Object.prototype.hasOwnProperty.call(base, row.key)) base[row.key] = row.value;
     }
+    if (base.currency !== 'USD' && base.currency !== 'CRC') {
+      base.currency = 'USD';
+    }
   } catch (error) {
     // Si la tabla aún no existe (falta correr migrate.js), se usan los valores por defecto
     console.error('No se pudo leer settings, se usan valores por defecto:', error.message);
@@ -94,8 +145,10 @@ async function getSettings() {
 // Valida y guarda solo las claves conocidas. Lanza Error si alguna es inválida (no guarda nada).
 async function saveSettings(input) {
   const clean = {};
+  const currency = (await getSettings()).currency;
   for (const key of Object.keys(defaults())) {
-    if (input && Object.prototype.hasOwnProperty.call(input, key)) clean[key] = validators[key](input[key]);
+    if (key === 'currency') continue; // la moneda solo se cambia con la conversión de precios
+    if (input && Object.prototype.hasOwnProperty.call(input, key)) clean[key] = validators[key](input[key], currency);
   }
   for (const [key, value] of Object.entries(clean)) {
     await upsert(key, value);
@@ -117,7 +170,7 @@ function enabledMethods(settings) {
   return ['sinpe', 'cash', 'credit-card'].filter(m => {
     if (!wanted.includes(m)) return false;
     if (m === 'sinpe') return Boolean(settings.sinpe_number); // sin número configurado, no se ofrece
-    if (m === 'credit-card') return Boolean(process.env.STRIPE_SECRET_KEY);
+    if (m === 'credit-card') return Boolean(process.env.STRIPE_SECRET_KEY) && settings.currency !== 'CRC'; // la tarjeta (demo) solo funciona en dólares
     return true;
   });
 }
