@@ -7,7 +7,7 @@ const db = require('../config/database');
 // Importar el servicio de email
 const { sendOrderConfirmation, sendStatusUpdate, sendPaymentConfirmed, sendShippingQuoted } = require('../services/emailService');
 const { getSettings, enabledMethods } = require('../services/settings');
-const { LIMITS } = require('../services/currency');
+const { LIMITS, getCurrency, AMOUNT_NOW_SQL, reportParams } = require('../services/currency');
 
 // =========================================================================
 // AGREGAR ESTO para la integración con Stripe
@@ -178,11 +178,15 @@ router.post('/track', async (req, res) => {
 
 router.get('/stats', authenticateToken, async (req, res) => {
     try {
+        // Los ingresos suman TODOS los pedidos (sin cancelar) expresados en la moneda actual de la tienda:
+        // los hechos en la otra moneda se convierten con el tipo de cambio vigente. Los pedidos no se modifican.
         const statsQuery = `
             SELECT 
                 COUNT(*) as total_orders,
-                COALESCE(SUM(total::numeric), 0) as total_revenue,
-                COALESCE(AVG(total::numeric), 0) as average_order_value,
+                COALESCE(SUM(${AMOUNT_NOW_SQL}) FILTER (WHERE status <> 'cancelled'), 0) as total_revenue,
+                COALESCE(AVG(${AMOUNT_NOW_SQL}) FILTER (WHERE status <> 'cancelled'), 0) as average_order_value,
+                COUNT(*) FILTER (WHERE currency <> $1) as other_currency_orders,
+                COUNT(*) FILTER (WHERE currency <> $1 AND $2::numeric IS NULL) as unconverted_orders,
                 SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending_orders,
                 SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) as processing_orders,
                 SUM(CASE WHEN status = 'shipped' THEN 1 ELSE 0 END) as shipped_orders,
@@ -191,8 +195,9 @@ router.get('/stats', authenticateToken, async (req, res) => {
             FROM orders
         `;
         
-        const result = await db.query(statsQuery);
-        res.json(result.rows[0]);
+        const params = await reportParams();
+        const result = await db.query(statsQuery, params);
+        res.json({ ...result.rows[0], exchange_rate: params[1] });
     } catch (error) {
         console.error('Error fetching stats:', error);
         res.status(500).json({ error: 'Error al obtener estadísticas' });
@@ -240,9 +245,9 @@ router.get('/weekly-sales', authenticateToken, async (req, res) => {
             daily_sales AS (
                 SELECT
                     DATE(created_at) as order_date,
-                    SUM(total::numeric) as sales
+                    SUM(${AMOUNT_NOW_SQL}) as sales
                 FROM orders
-                WHERE DATE(created_at) BETWEEN 
+                WHERE status <> 'cancelled' AND DATE(created_at) BETWEEN 
                     (CURRENT_DATE - INTERVAL '6 days' - INTERVAL '${weekOffset} weeks') 
                     AND (CURRENT_DATE - INTERVAL '${weekOffset} weeks')
                 GROUP BY DATE(created_at)
@@ -256,7 +261,7 @@ router.get('/weekly-sales', authenticateToken, async (req, res) => {
             ORDER BY dates.date;
         `;
         
-        const result = await db.query(query);
+        const result = await db.query(query, await reportParams());
         
         // Convertir días a español
         const dayMap = {
@@ -291,9 +296,9 @@ router.get('/yearly-sales', authenticateToken, async (req, res) => {
             daily_sales AS (
                 SELECT
                     DATE(created_at) as order_date,
-                    SUM(total::numeric) as sales
+                    SUM(${AMOUNT_NOW_SQL}) as sales
                 FROM orders
-                WHERE EXTRACT(YEAR FROM created_at) = EXTRACT(YEAR FROM CURRENT_DATE)
+                WHERE status <> 'cancelled' AND EXTRACT(YEAR FROM created_at) = EXTRACT(YEAR FROM CURRENT_DATE)
                 GROUP BY DATE(created_at)
             )
             SELECT
@@ -304,7 +309,7 @@ router.get('/yearly-sales', authenticateToken, async (req, res) => {
             ORDER BY all_dates.date;
         `;
         
-        const result = await db.query(query);
+        const result = await db.query(query, await reportParams());
         const formattedResults = result.rows.map(row => ({
             date: row.date,
             sales: parseFloat(row.sales) || 0

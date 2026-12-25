@@ -103,6 +103,13 @@ const createTablesQuery = `
     -- Moneda en que se hizo cada pedido (los anteriores son en dólares)
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS currency VARCHAR(3) NOT NULL DEFAULT 'USD';
 
+    -- Información del producto para el detalle de la tienda (todo opcional)
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS ingredients TEXT NOT NULL DEFAULT '';
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS allergens TEXT NOT NULL DEFAULT '';
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS alcohol_percent NUMERIC(4, 1);
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS volume VARCHAR(40) NOT NULL DEFAULT '';
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS storage VARCHAR(200) NOT NULL DEFAULT '';
+
     -- Textos legales editables desde el panel (solo se guarda lo que la dueña modifica)
     CREATE TABLE IF NOT EXISTS legal_documents (
         slug VARCHAR(20) PRIMARY KEY,

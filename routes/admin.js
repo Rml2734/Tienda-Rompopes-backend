@@ -7,6 +7,7 @@ const path = require('path');
 const { getSettings, saveSettings, getAdminHash, setAdminHash, isTokenRevoked } = require('../services/settings');
 const { getShippingConfig, saveShippingConfig } = require('../services/shipping');
 const { convertCurrency } = require('../services/currencyConversion');
+const { AMOUNT_NOW_SQL, reportParams } = require('../services/currency');
 
 // Cargar variables de entorno para usar la contraseña segura
 //require('dotenv').config({ path: path.join(__dirname, '../../.env') });  //descomentar para uso local
@@ -90,8 +91,8 @@ router.put('/settings', authenticateAdmin, async (req, res) => {
 // Cambiar la moneda de la tienda (dólares / colones) convirtiendo todos los precios
 router.post('/currency', authenticateAdmin, async (req, res) => {
     try {
-        const { currency, rate } = req.body || {};
-        const result = await convertCurrency(currency, rate);
+        const { currency, rate, convert_orders } = req.body || {};
+        const result = await convertCurrency(currency, rate, { convertOrders: convert_orders === true });
         res.json({ message: 'Moneda cambiada', ...result });
     } catch (error) {
         console.error('Cambio de moneda rechazado:', error.message);
@@ -260,11 +261,11 @@ router.get('/customers', authenticateAdmin, async (req, res) => {
         customer_name as name,
         customer_phone as phone,
         COUNT(*) as order_count,
-        SUM(total::numeric) as total_spent
+        COALESCE(SUM(${AMOUNT_NOW_SQL}) FILTER (WHERE status <> 'cancelled'), 0) as total_spent
       FROM orders
       GROUP BY customer_email, customer_name, customer_phone
       ORDER BY total_spent DESC
-    `);
+    `, await reportParams());
 
         console.log('Clientes encontrados:', result.rows.length);
         res.json(result.rows);

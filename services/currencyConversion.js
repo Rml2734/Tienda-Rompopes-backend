@@ -7,7 +7,7 @@ const { validateShippingConfig } = require('./shipping');
 const UPSERT = `INSERT INTO settings (key, value) VALUES ($1, $2)
                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
 
-async function convertCurrency(to, rateInput) {
+async function convertCurrency(to, rateInput, options = {}) {
   if (!isCurrency(to)) throw new Error('Moneda no válida.');
   const from = await getCurrency();
   if (from === to) throw new Error('La tienda ya cobra en esa moneda.');
@@ -37,6 +37,26 @@ async function convertCurrency(to, rateInput) {
       await client.query('UPDATE products SET price = $1, updated_at = NOW() WHERE id = $2', [convPrice(Number(p.price)), p.id]);
     }
 
+    // Pedidos ya hechos en la otra moneda (opcional: solo para pedidos de prueba).
+    // Lo normal es NO tocarlos: el dashboard ya los convierte solo al sumar.
+    let ordersConverted = 0;
+    if (options.convertOrders) {
+      const conv = (n) => (toCRC ? Math.round(Number(n) * rate) : Math.round((Number(n) / rate) * 100) / 100);
+      const orders = await client.query('SELECT id, items, shipping FROM orders WHERE currency <> $1', [to]);
+      for (const o of orders.rows) {
+        const rawItems = Array.isArray(o.items) ? o.items : JSON.parse(o.items || '[]');
+        const items = rawItems.map(it => ({ ...it, price: conv(it.price) }));
+        const subtotal = items.reduce((sum, it) => sum + it.price * Number(it.quantity || 0), 0);
+        const shipping = conv(o.shipping || 0);
+        const rounded = (n) => (toCRC ? Math.round(n) : Math.round(n * 100) / 100);
+        await client.query(
+          'UPDATE orders SET items = $1, subtotal = $2, shipping = $3, total = $4, currency = $5, updated_at = NOW() WHERE id = $6',
+          [JSON.stringify(items), rounded(subtotal), shipping, rounded(subtotal + shipping), to, o.id]
+        );
+        ordersConverted++;
+      }
+    }
+
     const flat = await client.query("SELECT value FROM settings WHERE key = 'shipping_cost'");
     const flatValue = flat.rows[0] ? Number(flat.rows[0].value) : 5;
     await client.query(UPSERT, ['shipping_cost', String(convMoney(flatValue))]);
@@ -57,7 +77,7 @@ async function convertCurrency(to, rateInput) {
     await client.query(UPSERT, ['currency', to]);
     await client.query(UPSERT, ['crc_rate', String(rate)]);
     await client.query('COMMIT');
-    return { currency: to, rate, products: products.rows.length };
+    return { currency: to, rate, products: products.rows.length, orders: ordersConverted };
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

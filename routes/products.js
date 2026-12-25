@@ -15,7 +15,8 @@ const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 router.get('/', async (req, res) => {
     try {
         const result = await db.query(
-            `SELECT id, name, description, price, image_url, stock
+            `SELECT id, name, description, price, image_url, stock,
+                    ingredients, allergens, alcohol_percent, volume, storage
              FROM products WHERE active = TRUE ORDER BY sort_order, id`
         );
         res.set('Cache-Control', 'no-cache');
@@ -26,6 +27,11 @@ router.get('/', async (req, res) => {
             description: p.description,
             price: Number(p.price),
             image_url: p.image_url,
+            ingredients: p.ingredients,
+            allergens: p.allergens,
+            alcohol_percent: p.alcohol_percent === null ? null : Number(p.alcohol_percent),
+            volume: p.volume,
+            storage: p.storage,
             sold_out: p.stock !== null && p.stock <= 0
         })));
     } catch (error) {
@@ -64,9 +70,33 @@ function cleanProduct(body, currency = 'USD') {
         throw new Error('La imagen no es válida.');
     }
 
+    // Información del detalle (todo opcional)
+    const ingredients = String(b.ingredients ?? '').trim();
+    if (ingredients.length > 800) throw new Error('Los ingredientes son muy largos (máximo 800 caracteres).');
+    const allergens = String(b.allergens ?? '').trim();
+    if (allergens.length > 200) throw new Error('Los alérgenos son muy largos (máximo 200 caracteres).');
+    const volume = String(b.volume ?? '').trim();
+    if (volume.length > 40) throw new Error('El contenido es muy largo (máximo 40 caracteres, por ejemplo "375 ml").');
+    const storage = String(b.storage ?? '').trim();
+    if (storage.length > 200) throw new Error('La conservación es muy larga (máximo 200 caracteres).');
+
+    let alcohol_percent = null; // vacío = no se muestra
+    if (b.alcohol_percent !== null && b.alcohol_percent !== undefined && String(b.alcohol_percent).trim() !== '') {
+        const n = Number(String(b.alcohol_percent).replace(',', '.'));
+        if (!Number.isFinite(n) || n < 0 || n > 100) {
+            throw new Error('El porcentaje de alcohol debe ser un número entre 0 y 100 (por ejemplo 4 o 4.5).');
+        }
+        alcohol_percent = Math.round(n * 10) / 10;
+    }
+
     return {
         name,
         description,
+        ingredients,
+        allergens,
+        alcohol_percent,
+        volume,
+        storage,
         price: roundFor(price, currency),
         stock,
         active: b.active === true || b.active === 'true',
@@ -91,6 +121,7 @@ router.get('/admin/all', authenticateToken, async (req, res) => {
     try {
         const result = await db.query(
             `SELECT p.id, p.name, p.description, p.price, p.image_url, p.stock, p.active, p.sort_order,
+                    p.ingredients, p.allergens, p.alcohol_percent, p.volume, p.storage,
                     COALESCE((
                         SELECT SUM((item->>'quantity')::int)
                         FROM orders o, jsonb_array_elements(o.items) item
@@ -98,7 +129,12 @@ router.get('/admin/all', authenticateToken, async (req, res) => {
                     ), 0) AS sold_count
              FROM products p ORDER BY p.sort_order, p.id`
         );
-        res.json(result.rows.map(p => ({ ...p, price: Number(p.price), sold_count: Number(p.sold_count) })));
+        res.json(result.rows.map(p => ({
+            ...p,
+            price: Number(p.price),
+            alcohol_percent: p.alcohol_percent === null ? null : Number(p.alcohol_percent),
+            sold_count: Number(p.sold_count)
+        })));
     } catch (error) {
         console.error('Error listando productos (admin):', error.message);
         res.status(500).json({ error: 'Error interno del servidor' });
@@ -109,10 +145,12 @@ router.post('/admin', authenticateToken, async (req, res) => {
     try {
         const p = cleanProduct(req.body, await getCurrency());
         const result = await db.query(
-            `INSERT INTO products (name, description, price, image_url, stock, active, sort_order)
-             VALUES ($1, $2, $3, $4, $5, $6, COALESCE((SELECT MAX(sort_order) + 1 FROM products), 0))
+            `INSERT INTO products (name, description, price, image_url, stock, active,
+                                   ingredients, allergens, alcohol_percent, volume, storage, sort_order)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE((SELECT MAX(sort_order) + 1 FROM products), 0))
              RETURNING *`,
-            [p.name, p.description, p.price, p.image_url, p.stock, p.active]
+            [p.name, p.description, p.price, p.image_url, p.stock, p.active,
+             p.ingredients, p.allergens, p.alcohol_percent, p.volume, p.storage]
         );
         res.status(201).json(result.rows[0]);
     } catch (error) {
@@ -129,15 +167,18 @@ router.put('/admin/:id', authenticateToken, async (req, res) => {
     try {
         const id = Number(req.params.id);
         if (!Number.isInteger(id)) return res.status(400).json({ error: 'Producto no válido.' });
-        const p = cleanProduct(req.body, await getCurrency());
-
-        const before = await db.query('SELECT image_url FROM products WHERE id = $1', [id]);
+        const before = await db.query('SELECT * FROM products WHERE id = $1', [id]);
         if (before.rows.length === 0) return res.status(404).json({ error: 'Producto no encontrado.' });
 
+        // Los campos que no vengan en la petición conservan su valor actual
+        const p = cleanProduct({ ...before.rows[0], ...req.body }, await getCurrency());
+
         const result = await db.query(
-            `UPDATE products SET name = $1, description = $2, price = $3, image_url = $4, stock = $5, active = $6, updated_at = NOW()
-             WHERE id = $7 RETURNING *`,
-            [p.name, p.description, p.price, p.image_url, p.stock, p.active, id]
+            `UPDATE products SET name = $1, description = $2, price = $3, image_url = $4, stock = $5, active = $6,
+                    ingredients = $7, allergens = $8, alcohol_percent = $9, volume = $10, storage = $11, updated_at = NOW()
+             WHERE id = $12 RETURNING *`,
+            [p.name, p.description, p.price, p.image_url, p.stock, p.active,
+             p.ingredients, p.allergens, p.alcohol_percent, p.volume, p.storage, id]
         );
         if (before.rows[0].image_url !== p.image_url) await cleanupUploadedImage(before.rows[0].image_url, id);
         res.json(result.rows[0]);
